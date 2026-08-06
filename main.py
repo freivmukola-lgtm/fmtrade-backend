@@ -16,7 +16,6 @@ DB_PATH = "signals.db"
 
 app = FastAPI(title="FM Trade Backend")
 
-# Дозволяємо запити з будь-якого джерела (термінал відкривається у Telegram WebView)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -48,29 +47,34 @@ def init_db():
                 price TEXT,
                 expiration TEXT,
                 timeframe TEXT,
+                confidence INTEGER,
+                reasons TEXT,
                 ts INTEGER NOT NULL,
                 PRIMARY KEY (pair, mode)
             )
         """)
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
+        if "confidence" not in cols:
+            conn.execute("ALTER TABLE signals ADD COLUMN confidence INTEGER DEFAULT 70")
+        if "reasons" not in cols:
+            conn.execute("ALTER TABLE signals ADD COLUMN reasons TEXT DEFAULT ''")
 
 
 init_db()
 
 
-# ---------- МОДЕЛЬ ВХІДНИХ ДАНИХ З TRADINGVIEW ----------
-
 class WebhookSignal(BaseModel):
     pair: str
-    direction: str          # "BUY" / "SELL"
-    mode: str = "FOREX"     # "FOREX" / "OTC"
+    direction: str
+    mode: str = "FOREX"
     timeframe: str = "1"
     expiration: str = "3"
     price: str = ""
     trend: str = ""
     strength: int = 3
+    confidence: int = 70
+    reasons: str = ""
 
-
-# ---------- WEBHOOK: приймає сигнали з TradingView ----------
 
 @app.post("/webhook")
 async def receive_signal(request: Request):
@@ -82,8 +86,8 @@ async def receive_signal(request: Request):
 
     with get_db() as conn:
         conn.execute("""
-            INSERT INTO signals (pair, mode, direction, trend, strength, price, expiration, timeframe, ts)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO signals (pair, mode, direction, trend, strength, price, expiration, timeframe, confidence, reasons, ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(pair, mode) DO UPDATE SET
                 direction=excluded.direction,
                 trend=excluded.trend,
@@ -91,23 +95,23 @@ async def receive_signal(request: Request):
                 price=excluded.price,
                 expiration=excluded.expiration,
                 timeframe=excluded.timeframe,
+                confidence=excluded.confidence,
+                reasons=excluded.reasons,
                 ts=excluded.ts
         """, (
             data.pair, data.mode, data.direction, data.trend,
             data.strength, data.price, data.expiration, data.timeframe,
+            data.confidence, data.reasons,
             int(time.time())
         ))
 
     return {"status": "ok"}
 
 
-# ---------- API: термінал запитує останній сигнал ----------
-
 @app.get("/api/signal")
 def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool = False):
     with get_db() as conn:
         if auto:
-            # автосигнал — беремо найсвіжіший сигнал по режиму (незалежно від пари)
             row = conn.execute("""
                 SELECT * FROM signals WHERE mode = ?
                 ORDER BY ts DESC LIMIT 1
@@ -120,7 +124,6 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
     if row is None:
         raise HTTPException(status_code=404, detail="Ще немає сигналу по цій парі")
 
-    # якщо сигнал старіший за 15 хвилин — вважаємо його неактуальним
     age = time.time() - row["ts"]
     if age > 15 * 60:
         raise HTTPException(status_code=404, detail="Сигнал застарів")
@@ -132,6 +135,8 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
         "strength": row["strength"],
         "price": row["price"],
         "expiration": expiration or row["expiration"],
+        "confidence": row["confidence"] if row["confidence"] is not None else 70,
+        "reasons": row["reasons"] or "",
     }
 
 
