@@ -59,6 +59,17 @@ def init_db():
         if "reasons" not in cols:
             conn.execute("ALTER TABLE signals ADD COLUMN reasons TEXT DEFAULT ''")
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pair TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                result TEXT NOT NULL,
+                ts INTEGER NOT NULL
+            )
+        """)
+
 
 init_db()
 
@@ -74,6 +85,13 @@ class WebhookSignal(BaseModel):
     strength: int = 3
     confidence: int = 70
     reasons: str = ""
+
+
+class TradeResult(BaseModel):
+    pair: str
+    mode: str = "FOREX"
+    direction: str = ""
+    result: str
 
 
 @app.post("/webhook")
@@ -137,6 +155,39 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
         "expiration": expiration or row["expiration"],
         "confidence": row["confidence"] if row["confidence"] is not None else 70,
         "reasons": row["reasons"] or "",
+    }
+
+
+@app.post("/api/result")
+def record_result(data: TradeResult):
+    if data.result not in ("win", "loss"):
+        raise HTTPException(status_code=400, detail="result має бути 'win' або 'loss'")
+    with get_db() as conn:
+        conn.execute("""
+            INSERT INTO results (pair, mode, direction, result, ts)
+            VALUES (?, ?, ?, ?, ?)
+        """, (data.pair, data.mode, data.direction, data.result, int(time.time())))
+    return {"status": "ok"}
+
+
+@app.get("/api/stats")
+def get_stats(mode: str = None):
+    with get_db() as conn:
+        if mode:
+            rows = conn.execute("SELECT result FROM results WHERE mode = ?", (mode,)).fetchall()
+        else:
+            rows = conn.execute("SELECT result FROM results").fetchall()
+
+    wins = sum(1 for r in rows if r["result"] == "win")
+    losses = sum(1 for r in rows if r["result"] == "loss")
+    total = wins + losses
+    winrate = round((wins / total) * 100, 1) if total > 0 else 0.0
+
+    return {
+        "wins": wins,
+        "losses": losses,
+        "total": total,
+        "winrate": winrate,
     }
 
 
