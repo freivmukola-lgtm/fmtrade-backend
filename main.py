@@ -211,7 +211,7 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
 
     # якщо сигнал старіший за 15 хвилин — вважаємо його неактуальним
     age = time.time() - row["ts"]
-    if age > 15 * 60:
+    if age > 60 * 60:
         raise HTTPException(status_code=404, detail="Сигнал застарів")
 
     return {
@@ -224,6 +224,7 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
         "confidence": row["confidence"] if row["confidence"] is not None else 70,
         "reasons": row["reasons"] or "",
         "suggested_expiration": row["suggested_expiration"] or "",
+        "age_minutes": int(age // 60),
     }
 
 
