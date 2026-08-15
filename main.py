@@ -17,7 +17,6 @@ DB_PATH = "signals.db"
 
 app = FastAPI(title="FM Trade Backend")
 
-# Дозволяємо запити з будь-якого джерела (термінал відкривається у Telegram WebView)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -56,7 +55,6 @@ def init_db():
                 PRIMARY KEY (pair, mode)
             )
         """)
-        # м'яка міграція для вже існуючої бази без нових колонок
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
         if "confidence" not in cols:
             conn.execute("ALTER TABLE signals ADD COLUMN confidence INTEGER DEFAULT 70")
@@ -95,20 +93,18 @@ def init_db():
 init_db()
 
 
-# ---------- МОДЕЛЬ ВХІДНИХ ДАНИХ З TRADINGVIEW ----------
-
 class WebhookSignal(BaseModel):
     pair: str
-    direction: str          # "BUY" / "SELL"
-    mode: str = "FOREX"     # "FOREX" / "OTC" / "STOCKS"
+    direction: str
+    mode: str = "FOREX"
     timeframe: str = "1"
     expiration: str = "3"
     price: str = ""
     trend: str = ""
     strength: int = 3
-    confidence: int = 70    # % впевненості 0-100
-    reasons: str = ""       # напр. "OB, RSI, MACD"
-    suggested_expiration: str = ""  # рекомендована ботом експірація (хв)
+    confidence: int = 70
+    reasons: str = ""
+    suggested_expiration: str = ""
 
 
 class TradeResult(BaseModel):
@@ -122,11 +118,9 @@ class AutoResult(BaseModel):
     pair: str
     mode: str = "FOREX"
     direction: str
-    result: str  # "win" / "loss"
+    result: str
     auto: bool = True
 
-
-# ---------- WEBHOOK: приймає сигнали з TradingView ----------
 
 @app.post("/webhook")
 async def receive_signal(request: Request):
@@ -136,7 +130,6 @@ async def receive_signal(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="Невалідний JSON")
 
-    # автоматичний результат угоди (надсилає Pine Script після завершення експірації)
     if "result" in payload:
         try:
             data = AutoResult.model_validate(payload)
@@ -151,7 +144,6 @@ async def receive_signal(request: Request):
             """, (data.pair, data.mode, data.direction, data.result, 1, int(time.time())))
         return {"status": "ok", "type": "result"}
 
-    # звичайний торговий сигнал
     try:
         data = WebhookSignal.model_validate(payload)
     except Exception:
@@ -190,13 +182,10 @@ async def receive_signal(request: Request):
     return {"status": "ok", "type": "signal"}
 
 
-# ---------- API: термінал запитує останній сигнал ----------
-
 @app.get("/api/signal")
 def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool = False):
     with get_db() as conn:
         if auto:
-            # автосигнал — беремо найсвіжіший сигнал по режиму (незалежно від пари)
             row = conn.execute("""
                 SELECT * FROM signals WHERE mode = ?
                 ORDER BY ts DESC LIMIT 1
@@ -209,7 +198,6 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
     if row is None:
         raise HTTPException(status_code=404, detail="Ще немає сигналу по цій парі")
 
-    # якщо сигнал старіший за 15 хвилин — вважаємо його неактуальним
     age = time.time() - row["ts"]
     if age > 60 * 60:
         raise HTTPException(status_code=404, detail="Сигнал застарів")
@@ -259,6 +247,40 @@ def get_stats(mode: str = None):
         "total": total,
         "winrate": winrate,
     }
+
+
+@app.get("/api/stats/by-pair")
+def get_stats_by_pair(mode: str = None):
+    with get_db() as conn:
+        if mode:
+            rows = conn.execute("SELECT pair, result FROM results WHERE mode = ?", (mode,)).fetchall()
+        else:
+            rows = conn.execute("SELECT pair, result FROM results").fetchall()
+
+    breakdown = {}
+    for r in rows:
+        p = r["pair"]
+        if p not in breakdown:
+            breakdown[p] = {"wins": 0, "losses": 0}
+        if r["result"] == "win":
+            breakdown[p]["wins"] += 1
+        elif r["result"] == "loss":
+            breakdown[p]["losses"] += 1
+
+    result = []
+    for pair, counts in breakdown.items():
+        total = counts["wins"] + counts["losses"]
+        winrate = round((counts["wins"] / total) * 100, 1) if total > 0 else 0.0
+        result.append({
+            "pair": pair,
+            "wins": counts["wins"],
+            "losses": counts["losses"],
+            "total": total,
+            "winrate": winrate,
+        })
+
+    result.sort(key=lambda x: x["total"], reverse=True)
+    return result
 
 
 @app.get("/api/history")
