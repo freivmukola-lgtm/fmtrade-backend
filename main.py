@@ -7,12 +7,35 @@ FM Trade — Backend
 import sqlite3
 import time
 import json
+import urllib.request
+import urllib.parse
 from contextlib import contextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 DB_PATH = "signals.db"
+
+# ===== Telegram notification settings =====
+TELEGRAM_BOT_TOKEN = "8728537302:AAFJPCp_ASC5MwJ_MKQKhMSXGz264yPYt0E"
+TELEGRAM_CHAT_ID = "439360775"
+
+
+def send_telegram_message(text: str):
+    if not TELEGRAM_BOT_TOKEN or "ВСТАВ" in TELEGRAM_BOT_TOKEN:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        data = urllib.parse.urlencode({
+            "chat_id": TELEGRAM_CHAT_ID,
+            "text": text,
+            "parse_mode": "HTML",
+        }).encode()
+        req = urllib.request.Request(url, data=data)
+        urllib.request.urlopen(req, timeout=5)
+    except Exception as e:
+        print("Telegram notify failed:", e)
+
 
 app = FastAPI(title="FM Trade Backend")
 
@@ -201,6 +224,16 @@ async def receive_signal(request: Request):
             data.confidence, data.reasons, data.suggested_expiration or data.expiration,
             int(time.time())
         ))
+
+    emoji = "🟢" if data.direction == "BUY" else "🔴"
+    msg = (
+        f"{emoji} <b>{data.direction}</b> {data.pair} ({data.mode})\n"
+        f"Ціна: {data.price}\n"
+        f"Експірація: {data.suggested_expiration or data.expiration} хв\n"
+        f"Впевненість: {data.confidence}%\n"
+        f"Фактори: {data.reasons}"
+    )
+    send_telegram_message(msg)
 
     return {"status": "ok", "type": "signal"}
 
