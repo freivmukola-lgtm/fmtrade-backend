@@ -1,12 +1,11 @@
 """
 FM Trade — Backend
-Приймає сигнали з TradingView (webhook), зберігає останній сигнал по кожній парі,
-віддає їх Telegram Mini App терміналу.
+Приймає сигнали (TradingView webhook + Python-бот), зберігає останній сигнал,
+історію свічок для власного графіка, віддає Telegram Mini App терміналу.
 """
 
 import sqlite3
 import time
-import random
 import json
 from contextlib import contextmanager
 from fastapi import FastAPI, Request, HTTPException
@@ -89,6 +88,16 @@ def init_db():
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS candle_history (
+                pair TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                candles_json TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                PRIMARY KEY (pair, mode)
+            )
+        """)
+
 
 init_db()
 
@@ -120,6 +129,20 @@ class AutoResult(BaseModel):
     direction: str
     result: str
     auto: bool = True
+
+
+class CandleData(BaseModel):
+    time: int
+    open: float
+    high: float
+    low: float
+    close: float
+
+
+class CandleHistoryUpload(BaseModel):
+    pair: str
+    mode: str = "OTC"
+    candles: list[CandleData]
 
 
 @app.post("/webhook")
@@ -180,6 +203,38 @@ async def receive_signal(request: Request):
         ))
 
     return {"status": "ok", "type": "signal"}
+
+
+@app.post("/api/candles")
+def upload_candles(data: CandleHistoryUpload):
+    candles_json = json.dumps([c.model_dump() for c in data.candles])
+    with get_db() as conn:
+        conn.execute("""
+            INSERT INTO candle_history (pair, mode, candles_json, ts)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(pair, mode) DO UPDATE SET
+                candles_json=excluded.candles_json,
+                ts=excluded.ts
+        """, (data.pair, data.mode, candles_json, int(time.time())))
+    return {"status": "ok", "count": len(data.candles)}
+
+
+@app.get("/api/candles")
+def get_candles(pair: str, mode: str = "OTC"):
+    with get_db() as conn:
+        row = conn.execute("""
+            SELECT candles_json, ts FROM candle_history WHERE pair = ? AND mode = ?
+        """, (pair, mode)).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Немає збереженої історії свічок для цієї пари")
+
+    return {
+        "pair": pair,
+        "mode": mode,
+        "candles": json.loads(row["candles_json"]),
+        "age_seconds": int(time.time() - row["ts"]),
+    }
 
 
 @app.get("/api/signal")
