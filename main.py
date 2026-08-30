@@ -188,6 +188,20 @@ async def receive_signal(request: Request):
                 INSERT INTO results (pair, mode, direction, result, auto, ts)
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (data.pair, data.mode, data.direction, data.result, 1, int(time.time())))
+            stat_rows = conn.execute("SELECT result FROM results").fetchall()
+
+        wins = sum(1 for r in stat_rows if r["result"] == "win")
+        losses = sum(1 for r in stat_rows if r["result"] == "loss")
+        total = wins + losses
+        winrate = round((wins / total) * 100, 1) if total > 0 else 0.0
+
+        result_emoji = "✅" if data.result == "win" else "❌"
+        result_msg = (
+            f"{result_emoji} <b>{data.result.upper()}</b> {data.pair} ({data.mode}) {data.direction}\n"
+            f"Всього: {wins}W / {losses}L (вінрейт {winrate}%)"
+        )
+        send_telegram_message(result_msg)
+
         return {"status": "ok", "type": "result"}
 
     try:
