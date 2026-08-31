@@ -16,8 +16,8 @@ from pydantic import BaseModel
 
 DB_PATH = "signals.db"
 
-TELEGRAM_BOT_TOKEN = "ВСТАВ_СЮДИ_СВІЙ_ТОКЕН"
-TELEGRAM_CHAT_ID = "ВСТАВ_СЮДИ_СВІЙ_CHAT_ID"
+TELEGRAM_BOT_TOKEN = "8728537302:AAFJPCp_ASC5MwJ_MKQKhMSXGz264yPYt0E"
+TELEGRAM_CHAT_ID = "439360775"
 
 
 def send_telegram_message(text: str):
@@ -146,7 +146,10 @@ class TradeResult(BaseModel):
     pair: str
     mode: str = "FOREX"
     direction: str = ""
-    result: strclass AutoResult(BaseModel):
+    result: str
+
+
+class AutoResult(BaseModel):
     pair: str
     mode: str = "FOREX"
     direction: str
@@ -196,10 +199,10 @@ async def receive_signal(request: Request):
         total = wins + losses
         winrate = round((wins / total) * 100, 1) if total > 0 else 0.0
 
-        result_emoji = "✅" if data.result == "win" else "❌"
+        result_emoji = "OK" if data.result == "win" else "X"
         result_msg = (
-            f"{result_emoji} <b>{data.result.upper()}</b> {data.pair} ({data.mode}) {data.direction}\n"
-            f"[{data.strategy}] Всього: {wins}W / {losses}L (вінрейт {winrate}%)"
+            f"{result_emoji} {data.result.upper()} {data.pair} ({data.mode}) {data.direction}\n"
+            f"[{data.strategy}] Total: {wins}W / {losses}L (winrate {winrate}%)"
         )
         send_telegram_message(result_msg)
 
@@ -240,13 +243,13 @@ async def receive_signal(request: Request):
             int(time.time())
         ))
 
-    emoji = "🟢" if data.direction == "BUY" else "🔴"
+    emoji = "BUY" if data.direction == "BUY" else "SELL"
     msg = (
-        f"{emoji} <b>{data.direction}</b> {data.pair} ({data.mode})\n"
-        f"Ціна: {data.price}\n"
-        f"Експірація: {data.suggested_expiration or data.expiration} хв\n"
-        f"Впевненість: {data.confidence}%\n"
-        f"Фактори: {data.reasons}"
+        f"{emoji} {data.direction} {data.pair} ({data.mode})\n"
+        f"Price: {data.price}\n"
+        f"Expiration: {data.suggested_expiration or data.expiration} min\n"
+        f"Confidence: {data.confidence}%\n"
+        f"Reasons: {data.reasons}"
     )
     send_telegram_message(msg)
 
@@ -282,7 +285,10 @@ def get_candles(pair: str, mode: str = "OTC"):
         "mode": mode,
         "candles": json.loads(row["candles_json"]),
         "age_seconds": int(time.time() - row["ts"]),
-    }@app.get("/api/signal")
+    }
+
+
+@app.get("/api/signal")
 def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool = False):
     with get_db() as conn:
         if auto:
