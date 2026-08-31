@@ -308,7 +308,7 @@ def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool
         "trend": row["trend"],
         "strength": row["strength"],
         "price": row["price"],
-        "expiration": expiration or row["expiration"],
+        "expiration": row["expiration"],
         "confidence": row["confidence"] if row["confidence"] is not None else 70,
         "reasons": row["reasons"] or "",
         "suggested_expiration": row["suggested_expiration"] or "",
