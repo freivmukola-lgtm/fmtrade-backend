@@ -16,9 +16,8 @@ from pydantic import BaseModel
 
 DB_PATH = "signals.db"
 
-# ===== Telegram notification settings =====
-TELEGRAM_BOT_TOKEN = "8728537302:AAFJPCp_ASC5MwJ_MKQKhMSXGz264yPYt0E"
-TELEGRAM_CHAT_ID = "439360775"
+TELEGRAM_BOT_TOKEN = "ВСТАВ_СЮДИ_СВІЙ_ТОКЕН"
+TELEGRAM_CHAT_ID = "ВСТАВ_СЮДИ_СВІЙ_CHAT_ID"
 
 
 def send_telegram_message(text: str):
@@ -93,9 +92,13 @@ def init_db():
                 direction TEXT NOT NULL,
                 result TEXT NOT NULL,
                 auto INTEGER DEFAULT 0,
+                strategy TEXT DEFAULT 'TradingView',
                 ts INTEGER NOT NULL
             )
         """)
+        result_cols = [r["name"] for r in conn.execute("PRAGMA table_info(results)").fetchall()]
+        if "strategy" not in result_cols:
+            conn.execute("ALTER TABLE results ADD COLUMN strategy TEXT DEFAULT 'TradingView'")
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS signal_history (
@@ -143,15 +146,13 @@ class TradeResult(BaseModel):
     pair: str
     mode: str = "FOREX"
     direction: str = ""
-    result: str
-
-
-class AutoResult(BaseModel):
+    result: strclass AutoResult(BaseModel):
     pair: str
     mode: str = "FOREX"
     direction: str
     result: str
     auto: bool = True
+    strategy: str = "TradingView"
 
 
 class CandleData(BaseModel):
@@ -185,10 +186,10 @@ async def receive_signal(request: Request):
             raise HTTPException(status_code=400, detail="result має бути 'win' або 'loss'")
         with get_db() as conn:
             conn.execute("""
-                INSERT INTO results (pair, mode, direction, result, auto, ts)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (data.pair, data.mode, data.direction, data.result, 1, int(time.time())))
-            stat_rows = conn.execute("SELECT result FROM results").fetchall()
+                INSERT INTO results (pair, mode, direction, result, auto, strategy, ts)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (data.pair, data.mode, data.direction, data.result, 1, data.strategy, int(time.time())))
+            stat_rows = conn.execute("SELECT result FROM results WHERE strategy = ?", (data.strategy,)).fetchall()
 
         wins = sum(1 for r in stat_rows if r["result"] == "win")
         losses = sum(1 for r in stat_rows if r["result"] == "loss")
@@ -198,7 +199,7 @@ async def receive_signal(request: Request):
         result_emoji = "✅" if data.result == "win" else "❌"
         result_msg = (
             f"{result_emoji} <b>{data.result.upper()}</b> {data.pair} ({data.mode}) {data.direction}\n"
-            f"Всього: {wins}W / {losses}L (вінрейт {winrate}%)"
+            f"[{data.strategy}] Всього: {wins}W / {losses}L (вінрейт {winrate}%)"
         )
         send_telegram_message(result_msg)
 
@@ -281,10 +282,7 @@ def get_candles(pair: str, mode: str = "OTC"):
         "mode": mode,
         "candles": json.loads(row["candles_json"]),
         "age_seconds": int(time.time() - row["ts"]),
-    }
-
-
-@app.get("/api/signal")
+    }@app.get("/api/signal")
 def get_signal(pair: str, mode: str = "FOREX", expiration: str = "3", auto: bool = False):
     with get_db() as conn:
         if auto:
@@ -349,6 +347,37 @@ def get_stats(mode: str = None):
         "total": total,
         "winrate": winrate,
     }
+
+
+@app.get("/api/stats/by-strategy")
+def get_stats_by_strategy():
+    with get_db() as conn:
+        rows = conn.execute("SELECT strategy, result FROM results").fetchall()
+
+    breakdown = {}
+    for r in rows:
+        s = r["strategy"] or "TradingView"
+        if s not in breakdown:
+            breakdown[s] = {"wins": 0, "losses": 0}
+        if r["result"] == "win":
+            breakdown[s]["wins"] += 1
+        elif r["result"] == "loss":
+            breakdown[s]["losses"] += 1
+
+    result = []
+    for strategy, counts in breakdown.items():
+        total = counts["wins"] + counts["losses"]
+        winrate = round((counts["wins"] / total) * 100, 1) if total > 0 else 0.0
+        result.append({
+            "strategy": strategy,
+            "wins": counts["wins"],
+            "losses": counts["losses"],
+            "total": total,
+            "winrate": winrate,
+        })
+
+    result.sort(key=lambda x: x["total"], reverse=True)
+    return result
 
 
 @app.get("/api/stats/by-pair")
